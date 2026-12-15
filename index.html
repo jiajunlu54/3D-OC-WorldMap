@@ -289,7 +289,7 @@
     .btn-top.menu-btn:hover { background: rgba(32, 39, 54, 0.95); }
     #file-input, #folder-input { display: none; }
 
-    /* 右下角主要国家横排展示栏（左侧竖排「主要国家」可点击折叠） */
+    /* 右下角主要国家横排展示栏（最多 8 张，左侧竖排「主要国家」可点击折叠） */
     #gp-panel {
       position: fixed;
       bottom: 12px;
@@ -608,7 +608,7 @@
   <input type="file" id="file-input" accept="image/*" />
   <input type="file" id="folder-input" webkitdirectory directory multiple />
 
-  <!-- 右下角主要国家横排展示栏（左侧竖排「主要国家」可点击折叠） -->
+  <!-- 右下角主要国家横排展示栏（最多 8 张，左侧竖排「主要国家」可点击折叠） -->
   <div id="gp-panel"></div>
 
   <!-- 可折叠设置面板（默认折叠） -->
@@ -675,7 +675,7 @@
         <pre>我的自设地图/
 ├── map.png                  # 地图底图（支持 PNG/JPG，也可用 map = 指定文件名）
 ├── Configuration File.txt   # 主配置文件（文件名必须为此名称）
-├── Great Powers/            # 右下角“主要国家”展示图片（最多横排显示 7 张）
+├── Great Powers/            # 右下角“主要国家”展示图片（最多横排显示 8 张）
 │   ├── 大英帝国-乔治五世.png
 │   └── 法兰西共和国-普恩加莱.jpg
 ├── Camp/                    # 阵营文件夹（与主配置 camp1、camp2… 一一对应）
@@ -706,16 +706,21 @@ map = map.png
 gp1 = 大英帝国-乔治五世.png | 大英帝国 | 乔治五世
 gp2 = 法兰西共和国-普恩加莱.jpg | 法兰西共和国 | 雷蒙·普恩加莱
 
-# 阵营模式配置（campN 列出成员国颜色，campintegrationN 为统一转换色，campname 为阵营名）
-camp1 = #2b5c8f #d94e4e #4a8f5c campintegration1 = #1e40af campname = 中欧同盟
-camp2 = #c43c3c #3c78c4 campintegration2 = #b91c1c campname = 协约国
+# 阵营模式配置（每个阵营按编号分三行写：campN、campintegrationN、campnameN）
+camp1 = #2b5c8f #d94e4e #4a8f5c
+campintegration1 = #1e40af
+campname1 = 中欧同盟
+
+camp2 = #c43c3c #3c78c4
+campintegration2 = #b91c1c
+campname2 = 协约国
 
 # 下方逐行列出各国家子配置文件的相对路径：
 Canada/Canada.txt
 Egypt/Egypt.txt</pre>
 
         <h4>3. 国家与阵营子配置文件（如 Canada.txt / Camp1.txt）语法</h4>
-        <pre># 名称（若省略则默认使用文件名或主配置中的 campname）
+        <pre># 名称（若省略则默认使用文件名或主配置中的 campnameN）
 name = 英属埃及保护国
 
 # 国家代表色（Camp1.txt 中可省略此行，自动使用主配置中的 campintegration1 颜色）
@@ -734,7 +739,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
 名义上保留苏丹头衔，军政与外交大权由英国高级专员掌握。</pre>
 
         <ul>
-          <li><strong>阵营模式逻辑</strong>：点击右上角「阵营模式」后，<code>camp1</code>、<code>camp2</code> 等所列颜色会统一转换为对应的 <code>campintegration</code> 颜色；豁免色（海洋、海岸线、国界）保持原色，其余未加入阵营的国家变为淡灰色（点击淡灰色或边界无反应）。</li>
+          <li><strong>阵营模式与共管区规则</strong>：点击右上角「阵营模式」后，以边界线（国界、海岸线、海洋）围成的每个闭合区域会自动检测其内部包含的阵营颜色：仅属于 1 个阵营时统一转换为该阵营的 <code>campintegrationN</code> 颜色；若同一闭合区域内同时出现 2 个及以上阵营的颜色（如苏伊士运河区、上海工部局等跨阵营共管区），整片闭合区域将自动变为淡灰色且无法选中。</li>
           <li><strong>编码兼容</strong>：支持 <code>UTF-8</code> 与 Windows 记事本默认的 <code>GBK/ANSI</code>。</li>
         </ul>
       </div>
@@ -1029,12 +1034,13 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
       }
       initPlaceholder();
 
-      // 原始像素采样数据与纹理缓存
+      // 原始像素采样数据与纹理/归属缓存
       let mapPixelData = null;
       let mapOrigW = 0;
       let mapOrigH = 0;
       let normalTextureSource = null;
       let campTextureSource = null;
+      let campPixelOwner = null;
 
       // 文件夹与阵营模式状态
       let folderModeActive = false;
@@ -1047,9 +1053,9 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         exempt: []
       };
       let countryConfigs = [];
-      let campConfigs = []; // [{ index, name, memberColors: [[r,g,b],...], integrationColor: [r,g,b], detailCfg }]
+      let campConfigs = [];
 
-      // 阵营模式非阵营陆地淡灰色
+      // 阵营模式非阵营陆地及跨阵营共管区淡灰色
       const CAMP_NEUTRAL_GRAY = [185, 190, 198];
 
       function clearBlobUrls() {
@@ -1107,7 +1113,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         updateCountryPanelMaxHeight();
       }
 
-      // 右下角「主要国家」横排卡片（左侧竖排按钮点击可折叠，打开文件夹时默认展开）
+      // 右下角「主要国家」横排卡片（最多 8 张，左侧竖排按钮点击可折叠，打开文件夹时默认展开）
       function renderGreatPowers(gpList) {
         gpPanel.innerHTML = '';
         gpPanel.classList.remove('collapsed');
@@ -1128,7 +1134,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         const rowWrap = document.createElement('div');
         rowWrap.className = 'gp-cards-row';
 
-        const maxCount = Math.min(7, gpList.length);
+        const maxCount = Math.min(8, gpList.length);
         for (let i = 0; i < maxCount; i++) {
           const item = gpList[i];
           const card = document.createElement('div');
@@ -1235,7 +1241,6 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
       function parseColorList(rawStr) {
         if (!rawStr) return [];
         const list = [];
-        // 优先提取所有 #xxxxxx / #xxx 十六进制颜色（支持空格直接分隔，如 "#112233 #445566"）
         const hexMatches = rawStr.match(/#[0-9a-fA-F]{3,6}/g);
         if (hexMatches && hexMatches.length > 0) {
           for (let i = 0; i < hexMatches.length; i++) {
@@ -1244,7 +1249,6 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
           }
           return list;
         }
-        // 否则按 + / ; 分隔 R, G, B 组
         const segments = rawStr.split(/[+;；]/);
         for (let j = 0; j < segments.length; j++) {
           const rgb = parseSingleColor(segments[j]);
@@ -1323,6 +1327,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
               const safe = makeWebglSafeSource(img, origW, origH);
               normalTextureSource = safe.source;
               campTextureSource = null;
+              campPixelOwner = null;
 
               uploadTextureSource(normalTextureSource);
               gl.uniform1i(uIsPlaceholderLoc, 0);
@@ -1337,9 +1342,12 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         });
       }
 
-      // 构建阵营模式纹理（转换色 -> campintegration，豁免色保留，其余 -> 淡灰色）
+      // 构建阵营模式纹理与闭合区域点击归属图：
+      // 1) 以海洋/海岸线/国界/豁免色为边界切分闭合区域（四连通，绝不跨过1px斜向边界）；
+      // 2) 若单个闭合区域内仅检测到 1 个阵营的颜色 -> 整片闭合区域转为该阵营 integrationColor，且可点击；
+      // 3) 若单个闭合区域内同时检测到 >=2 个阵营的颜色（如苏伊士运河区、上海工部局等共管区）或 0 个阵营 -> 整片闭合区域转为淡灰色且不可选。
       function getOrBuildCampTextureSource() {
-        if (campTextureSource) return campTextureSource;
+        if (campTextureSource && campPixelOwner) return campTextureSource;
         if (!mapPixelData || mapOrigW === 0 || mapOrigH === 0) return normalTextureSource;
 
         const exemptSet = new Set();
@@ -1354,14 +1362,18 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
           exemptSet.add(packRgb(mapRules.exempt[i]));
         }
 
-        const convertMap = new Map();
+        const colorToCampIdx = new Map();
         for (let c = 0; c < campConfigs.length; c++) {
           const camp = campConfigs[c];
-          const target = camp.integrationColor;
           for (let m = 0; m < camp.memberColors.length; m++) {
-            convertMap.set(packRgb(camp.memberColors[m]), target);
+            colorToCampIdx.set(packRgb(camp.memberColors[m]), c);
           }
         }
+
+        const totalPixels = mapOrigW * mapOrigH;
+        const visited = new Uint8Array(totalPixels);
+        const ownerArr = new Int16Array(totalPixels);
+        ownerArr.fill(-1);
 
         const campCanvas = document.createElement('canvas');
         campCanvas.width = mapOrigW;
@@ -1369,32 +1381,141 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         const campCtx = campCanvas.getContext('2d');
         const outImgData = campCtx.createImageData(mapOrigW, mapOrigH);
         const outData = outImgData.data;
-        const totalPixels = mapOrigW * mapOrigH;
+
+        const queue = new Int32Array(totalPixels);
+        const useBitmask = campConfigs.length <= 30;
+        const regionCampSet = useBitmask ? null : new Set();
 
         for (let p = 0; p < totalPixels; p++) {
-          const idx = p * 4;
-          const r = mapPixelData[idx];
-          const g = mapPixelData[idx + 1];
-          const b = mapPixelData[idx + 2];
-          const key = (r << 16) | (g << 8) | b;
+          if (visited[p]) continue;
 
-          if (exemptSet.has(key)) {
-            outData[idx] = r;
-            outData[idx + 1] = g;
-            outData[idx + 2] = b;
-            outData[idx + 3] = 255;
+          const pIdx4 = p * 4;
+          const pr = mapPixelData[pIdx4];
+          const pg = mapPixelData[pIdx4 + 1];
+          const pb = mapPixelData[pIdx4 + 2];
+          const pKey = (pr << 16) | (pg << 8) | pb;
+
+          if (exemptSet.has(pKey)) {
+            visited[p] = 1;
+            outData[pIdx4] = pr;
+            outData[pIdx4 + 1] = pg;
+            outData[pIdx4 + 2] = pb;
+            outData[pIdx4 + 3] = 255;
+            continue;
+          }
+
+          let qHead = 0;
+          let qTail = 0;
+          visited[p] = 1;
+          queue[qTail++] = p;
+
+          let campMask = 0;
+          let singleCampIdx = -1;
+          if (!useBitmask) regionCampSet.clear();
+
+          while (qHead < qTail) {
+            const cur = queue[qHead++];
+            const cIdx4 = cur * 4;
+            const cKey = (mapPixelData[cIdx4] << 16) | (mapPixelData[cIdx4 + 1] << 8) | mapPixelData[cIdx4 + 2];
+            const foundCamp = colorToCampIdx.get(cKey);
+            if (foundCamp !== undefined) {
+              if (useBitmask) {
+                campMask |= (1 << foundCamp);
+              } else {
+                regionCampSet.add(foundCamp);
+              }
+              singleCampIdx = foundCamp;
+            }
+
+            const cx = cur % mapOrigW;
+            const cy = (cur - cx) / mapOrigW;
+
+            const leftX = cx === 0 ? mapOrigW - 1 : cx - 1;
+            const rightX = cx === mapOrigW - 1 ? 0 : cx + 1;
+            const nbLeft = cy * mapOrigW + leftX;
+            const nbRight = cy * mapOrigW + rightX;
+
+            if (!visited[nbLeft]) {
+              const l4 = nbLeft * 4;
+              const lr = mapPixelData[l4], lg = mapPixelData[l4 + 1], lb = mapPixelData[l4 + 2];
+              const lKey = (lr << 16) | (lg << 8) | lb;
+              visited[nbLeft] = 1;
+              if (exemptSet.has(lKey)) {
+                outData[l4] = lr; outData[l4 + 1] = lg; outData[l4 + 2] = lb; outData[l4 + 3] = 255;
+              } else {
+                queue[qTail++] = nbLeft;
+              }
+            }
+
+            if (!visited[nbRight]) {
+              const r4 = nbRight * 4;
+              const rr = mapPixelData[r4], rg = mapPixelData[r4 + 1], rb = mapPixelData[r4 + 2];
+              const rKey = (rr << 16) | (rg << 8) | rb;
+              visited[nbRight] = 1;
+              if (exemptSet.has(rKey)) {
+                outData[r4] = rr; outData[r4 + 1] = rg; outData[r4 + 2] = rb; outData[r4 + 3] = 255;
+              } else {
+                queue[qTail++] = nbRight;
+              }
+            }
+
+            if (cy > 0) {
+              const nbUp = cur - mapOrigW;
+              if (!visited[nbUp]) {
+                const u4 = nbUp * 4;
+                const ur = mapPixelData[u4], ug = mapPixelData[u4 + 1], ub = mapPixelData[u4 + 2];
+                const uKey = (ur << 16) | (ug << 8) | ub;
+                visited[nbUp] = 1;
+                if (exemptSet.has(uKey)) {
+                  outData[u4] = ur; outData[u4 + 1] = ug; outData[u4 + 2] = ub; outData[u4 + 3] = 255;
+                } else {
+                  queue[qTail++] = nbUp;
+                }
+              }
+            }
+
+            if (cy + 1 < mapOrigH) {
+              const nbDown = cur + mapOrigW;
+              if (!visited[nbDown]) {
+                const d4 = nbDown * 4;
+                const dr = mapPixelData[d4], dg = mapPixelData[d4 + 1], db = mapPixelData[d4 + 2];
+                const dKey = (dr << 16) | (dg << 8) | db;
+                visited[nbDown] = 1;
+                if (exemptSet.has(dKey)) {
+                  outData[d4] = dr; outData[d4 + 1] = dg; outData[d4 + 2] = db; outData[d4 + 3] = 255;
+                } else {
+                  queue[qTail++] = nbDown;
+                }
+              }
+            }
+          }
+
+          let isSingleCamp = false;
+          if (useBitmask) {
+            isSingleCamp = campMask !== 0 && (campMask & (campMask - 1)) === 0;
           } else {
-            const converted = convertMap.get(key);
-            if (converted) {
-              outData[idx] = converted[0];
-              outData[idx + 1] = converted[1];
-              outData[idx + 2] = converted[2];
-              outData[idx + 3] = 255;
-            } else {
-              outData[idx] = CAMP_NEUTRAL_GRAY[0];
-              outData[idx + 1] = CAMP_NEUTRAL_GRAY[1];
-              outData[idx + 2] = CAMP_NEUTRAL_GRAY[2];
-              outData[idx + 3] = 255;
+            isSingleCamp = regionCampSet.size === 1;
+          }
+
+          if (isSingleCamp && singleCampIdx >= 0) {
+            const target = campConfigs[singleCampIdx].integrationColor;
+            for (let k = 0; k < qTail; k++) {
+              const pix = queue[k];
+              const idx4 = pix * 4;
+              outData[idx4] = target[0];
+              outData[idx4 + 1] = target[1];
+              outData[idx4 + 2] = target[2];
+              outData[idx4 + 3] = 255;
+              ownerArr[pix] = singleCampIdx;
+            }
+          } else {
+            for (let k = 0; k < qTail; k++) {
+              const pix = queue[k];
+              const idx4 = pix * 4;
+              outData[idx4] = CAMP_NEUTRAL_GRAY[0];
+              outData[idx4 + 1] = CAMP_NEUTRAL_GRAY[1];
+              outData[idx4 + 2] = CAMP_NEUTRAL_GRAY[2];
+              outData[idx4 + 3] = 255;
             }
           }
         }
@@ -1402,6 +1523,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         campCtx.putImageData(outImgData, 0, 0);
         const safe = makeWebglSafeSource(campCanvas, mapOrigW, mapOrigH);
         campTextureSource = safe.source;
+        campPixelOwner = ownerArr;
         return campTextureSource;
       }
 
@@ -1447,6 +1569,8 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         clearBlobUrls();
         folderModeActive = false;
         campModeActive = false;
+        campTextureSource = null;
+        campPixelOwner = null;
         btnCampMode.classList.remove('active');
         btnCampMode.textContent = '阵营模式';
         countryConfigs = [];
@@ -1474,7 +1598,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         }
       });
 
-      // 解析主配置文件 Configuration File.txt（含 camp1 / campintegration1 / campname）
+      // 解析主配置文件 Configuration File.txt（支持 camp1 / campintegration1 / campname1 分行写）
       function parseMainConfig(text) {
         const result = {
           ocean: [18, 34, 65],
@@ -1484,7 +1608,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
           mapFile: '',
           gpEntries: [],
           subPaths: [],
-          campsMap: {} // index -> { index, memberColors, integrationColor, name }
+          campsMap: {}
         };
 
         let lastCampIndex = 1;
@@ -1505,7 +1629,11 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
           let line = lines[i].trim();
           if (!line || line.startsWith('#') || line.startsWith('//')) continue;
 
-          // 兼容单行写多个阵营字段：camp1 = #xxx #yyy campintegration1 = #zzz campname = 中欧同盟
+          // 去除行尾 # 注释，同时保留 #xxx / #xxxxxx 十六进制颜色
+          line = line.replace(/\s+#(?![0-9a-fA-F]{3}(?:[^0-9a-fA-F]|$)|[0-9a-fA-F]{6}(?:[^0-9a-fA-F]|$)).*$/, '').trim();
+          if (!line) continue;
+
+          // 解析 campN、campintegrationN、campnameN（支持独立分行书写，也向下兼容同行书写）
           const campTokenRegex = /\b(campintegration\d+|campname\d*|camp\d+)\s*=/gi;
           const matches = [];
           let m;
@@ -1529,6 +1657,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
               } else if (cur.key.startsWith('campname')) {
                 const numStr = cur.key.slice('campname'.length);
                 const idx = numStr ? Number(numStr) : lastCampIndex;
+                lastCampIndex = idx;
                 const slot = ensureCampSlot(idx);
                 if (valRaw) slot.name = valRaw.replace(/^["']|["']$/g, '').trim();
               } else if (cur.key.startsWith('camp')) {
@@ -1639,7 +1768,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
             const keyLower = keyRaw.toLowerCase();
             const val = trimmed.slice(eqIdx + 1).trim();
 
-            if (keyLower === 'name' || keyLower === 'country_name' || keyLower === 'campname') {
+            if (keyLower === 'name' || keyLower === 'country_name' || /^campname\d*$/.test(keyLower)) {
               if (val) cfg.name = val;
             } else if (keyLower === 'color' || keyLower === 'colors' || keyLower === 'rgb') {
               const parsed = parseColorList(val);
@@ -1724,7 +1853,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         return cfg;
       }
 
-      // 构建右下角“主要国家”（最多 7 张）列表
+      // 构建右下角“主要国家”（最多 8 张）列表
       async function buildGreatPowersList(allNormalizedFiles, fileMapLower, gpEntriesFromMain) {
         const gpMetaByFileLower = {};
 
@@ -1811,7 +1940,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
           return a.fileName.localeCompare(b.fileName, 'zh-CN', { numeric: true });
         });
 
-        return gpImages.slice(0, 7);
+        return gpImages.slice(0, 8);
       }
 
       // 构建 Camp 文件夹中与主配置一一对应的阵营详情
@@ -1840,7 +1969,6 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
               subTxtFile = fileMapLower[candDir + '/' + folderKey + '.txt'];
               break;
             }
-            // 兜底查找该 CampN 目录下的任意 .txt
             for (let k = 0; k < allNormalizedFiles.length; k++) {
               const item = allNormalizedFiles[k];
               if (item.lower.startsWith(candDir + '/') &&
@@ -1883,6 +2011,8 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         setStatus('正在解析文件夹与配置文件...');
         clearBlobUrls();
         campModeActive = false;
+        campTextureSource = null;
+        campPixelOwner = null;
         btnCampMode.classList.remove('active');
         btnCampMode.textContent = '阵营模式';
         countryConfigs = [];
@@ -1996,7 +2126,7 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         );
       }
 
-      // 受国界/海岸线/海洋严格阻断、半径 7 像素（15×15）的局部颜色采集算法
+      // 受国界/海岸线/海洋严格阻断、半径 7 像素（15×15）的局部颜色采集算法（用于普通国家模式）
       function sampleCountryColorsAt(startX, startY) {
         if (!mapPixelData || mapOrigW === 0) return { type: 'none', colors: [] };
 
@@ -2091,20 +2221,6 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         }
 
         return bestMatch;
-      }
-
-      // 将采集到的色组匹配到阵营配置
-      function matchCampConfig(collectedColors) {
-        if (!collectedColors || collectedColors.length === 0) return null;
-        for (let c = 0; c < campConfigs.length; c++) {
-          const camp = campConfigs[c];
-          for (let k = 0; k < collectedColors.length; k++) {
-            if (rgbInList(collectedColors[k], camp.memberColors)) {
-              return camp;
-            }
-          }
-        }
-        return null;
       }
 
       // 渲染左上角国家 / 阵营详情卡片
@@ -2264,18 +2380,14 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
         const imgX = Math.min(mapOrigW - 1, Math.max(0, Math.floor(u * mapOrigW)));
         const imgY = Math.min(mapOrigH - 1, Math.max(0, Math.floor(v * mapOrigH)));
 
-        const sample = sampleCountryColorsAt(imgX, imgY);
-        // 点到海洋或边界线（国界、海岸线）直接无反应
-        if (sample.type === 'ocean' || sample.type === 'barrier') {
-          return;
-        }
-
-        // 阵营模式下的点击判定：仅响应阵营颜色，淡灰色（非阵营国家）直接无反应
+        // 阵营模式下的点击判定：直接读取闭合区域阵营归属缓存
         if (campModeActive) {
-          const matchedCamp = matchCampConfig(sample.colors);
-          if (!matchedCamp) {
+          if (!campPixelOwner) getOrBuildCampTextureSource();
+          const campIdx = campPixelOwner ? campPixelOwner[imgY * mapOrigW + imgX] : -1;
+          if (campIdx < 0 || !campConfigs[campIdx]) {
             return;
           }
+          const matchedCamp = campConfigs[campIdx];
           if (matchedCamp.detailCfg) {
             showCountryCard(matchedCamp.detailCfg);
             setStatus('已选中阵营：' + matchedCamp.name);
@@ -2283,7 +2395,12 @@ desc = 位于东北非的战略要地，扼守苏伊士运河咽喉。
           return;
         }
 
-        // 普通国家模式下的点击判定
+        // 普通国家模式下的点击判定：点到海洋或边界线（国界、海岸线）直接无反应
+        const sample = sampleCountryColorsAt(imgX, imgY);
+        if (sample.type === 'ocean' || sample.type === 'barrier') {
+          return;
+        }
+
         const matched = matchCountryConfig(sample.colors);
         const colorSummary = sample.colors.map(function (rgb) {
           return 'RGB(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
